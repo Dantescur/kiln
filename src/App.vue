@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import MugCanvas from '@/components/MugCanvas.vue'
 import DesignControls from '@/components/DesignControls.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useDesignStore } from '@/stores/design'
 
+const auth = useAuthStore()
 const design = useDesignStore()
 const viewerRef = ref<InstanceType<typeof MugCanvas> | null>(null)
+
+onMounted(() => {
+  void auth.init()
+})
+
+function goToSignIn() {
+  auth.openModal()
+}
 
 function exportPng() {
   const url = viewerRef.value?.exportPng()
@@ -33,6 +43,29 @@ function exportPng() {
         <button class="button button--primary" type="button" @click="exportPng">
           Export PNG
         </button>
+
+        <div class="account">
+          <span v-if="auth.user" class="account__email" :title="auth.user.email ?? ''">
+            {{ auth.user.email }}
+          </span>
+          <button
+            v-if="auth.user"
+            class="button button--ghost-top"
+            type="button"
+            @click="auth.signOut()"
+          >
+            Sign out
+          </button>
+          <button
+            v-else
+            class="button button--ghost-top"
+            type="button"
+            :disabled="!auth.ready"
+            @click="goToSignIn"
+          >
+            {{ auth.ready ? 'Sign in' : 'Loading…' }}
+          </button>
+        </div>
       </div>
     </header>
 
@@ -145,6 +178,34 @@ function exportPng() {
   border-radius: 50%;
   background: var(--signal);
   box-shadow: 0 0 0 3px rgba(31, 122, 92, 0.16);
+}
+
+.account {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+
+.account__email {
+  max-width: 180px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.button--ghost-top {
+  padding: 9px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
 }
 
 .workspace {

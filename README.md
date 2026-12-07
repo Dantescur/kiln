@@ -76,7 +76,9 @@ The Supabase client is configured; auth UI/persistence can be built on top. To e
 
 2. **Supabase Dashboard** (project → Authentication)
    - **Providers → Google**: enable and paste the Client ID/Secret.
-   - **URL Configuration**: set Site URL to your production URL, and add Redirect URLs for local dev and production, e.g. `http://localhost:5173/**` and `https://your-domain.example/**`.
+   - **URL Configuration**:
+     - Site URL: `https://kiln-mug.netlify.app`
+     - Redirect URLs: `http://localhost:5173/**` and `https://kiln-mug.netlify.app/**`
 
 3. **App usage (example)**
 

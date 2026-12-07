@@ -1,10 +1,103 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { MUG_COLORS, useDesignStore } from '@/stores/design'
+import { useAuthStore } from '@/stores/auth'
 
+const auth = useAuthStore()
 const design = useDesignStore()
 const fileInput = ref<HTMLInputElement | null>(null)
 const isDragging = ref(false)
+const email = ref('')
+const authBusy = ref(false)
+const authMessage = ref('')
+const authError = ref('')
+
+function openAuth() {
+  authError.value = ''
+  authMessage.value = ''
+  auth.openModal()
+}
+
+watch(
+  () => auth.user?.id,
+  async (id) => {
+    design.notice = ''
+    if (id) {
+      try {
+        await design.refreshList()
+      } catch (e) {
+        design.notice = e instanceof Error ? e.message : 'Could not load designs.'
+      }
+    } else {
+      design.designs = []
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => auth.user,
+  (user) => {
+    if (user) {
+      auth.closeModal()
+      authMessage.value = ''
+      authError.value = ''
+      email.value = ''
+    }
+  },
+)
+
+async function signInGoogle() {
+  authBusy.value = true
+  authError.value = ''
+  authMessage.value = ''
+  try {
+    await auth.signInWithGoogle()
+  } catch (e) {
+    authError.value = e instanceof Error ? e.message : 'Google sign-in failed.'
+    authBusy.value = false
+  }
+}
+
+async function signInEmail() {
+  authBusy.value = true
+  authError.value = ''
+  authMessage.value = ''
+  try {
+    await auth.signInWithEmail(email.value.trim())
+    authMessage.value = 'Check your email for the sign-in link.'
+  } catch (e) {
+    authError.value = e instanceof Error ? e.message : 'Email sign-in failed.'
+  } finally {
+    authBusy.value = false
+  }
+}
+
+async function saveDesign() {
+  authError.value = ''
+  try {
+    await design.saveCurrent()
+  } catch (e) {
+    design.notice = e instanceof Error ? e.message : 'Could not save design.'
+  }
+}
+
+async function loadDesign(record: (typeof design.designs)[number]) {
+  try {
+    await design.loadDesign(record)
+  } catch (e) {
+    design.notice = e instanceof Error ? e.message : 'Could not load design.'
+  }
+}
+
+async function deleteDesign(record: (typeof design.designs)[number]) {
+  if (!confirm(`Delete “${record.name}”?`)) return
+  try {
+    await design.removeDesign(record)
+  } catch (e) {
+    design.notice = e instanceof Error ? e.message : 'Could not delete design.'
+  }
+}
 
 function openPicker() {
   fileInput.value?.click()
@@ -15,7 +108,7 @@ function loadFile(file: File | undefined | null) {
   const reader = new FileReader()
   reader.onload = () => {
     if (typeof reader.result === 'string') {
-      design.setImage(reader.result, file.name)
+      design.setImage(reader.result, file.name, file)
     }
   }
   reader.readAsDataURL(file)
@@ -168,6 +261,113 @@ function onDrop(event: DragEvent) {
         </button>
       </div>
     </section>
+
+    <section id="account-section" class="docket__section">
+      <header class="docket__head">
+        <span class="eyebrow">04 — Your designs</span>
+        <span v-if="auth.user" class="docket__status">synced</span>
+      </header>
+
+      <div v-if="!auth.user" class="signed-out">
+        <p class="signed-out__copy">Keep this design in your account so you can come back to it later.</p>
+        <button class="button button--primary saved__save" type="button" @click="openAuth">
+          Sign in to save
+        </button>
+      </div>
+
+      <div v-else class="saved">
+        <label class="field">
+          <span class="field__label">Design name</span>
+          <input v-model="design.designName" class="field__input" type="text" maxlength="80" />
+        </label>
+
+        <div class="saved__actions">
+          <button class="button button--primary saved__save" type="button" :disabled="design.saving" @click="saveDesign">
+            {{ design.saving ? 'Saving…' : (design.currentId ? 'Update design' : 'Save design') }}
+          </button>
+          <button class="button button--ghost" type="button" @click="design.startNew()">New</button>
+        </div>
+
+        <p v-if="design.notice" class="notice">{{ design.notice }}</p>
+
+        <div class="saved__list-wrap">
+          <div class="saved__list-head">
+            <span class="field__label">Saved</span>
+            <span class="docket__status">{{ design.loadingList ? 'loading' : design.designs.length }}</span>
+          </div>
+
+          <p v-if="!design.loadingList && design.designs.length === 0" class="hint">No saved designs yet.</p>
+
+          <ul v-else class="saved__list">
+            <li v-for="item in design.designs" :key="item.id" class="saved__item">
+              <button class="saved__load" type="button" @click="loadDesign(item)">
+                <span class="saved__name">{{ item.name }}</span>
+                <span class="saved__meta">{{ new Date(item.updated_at).toLocaleDateString() }}</span>
+              </button>
+              <button class="saved__delete" type="button" aria-label="Delete design" @click="deleteDesign(item)">
+                ×
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <Teleport to="body">
+      <div
+        v-if="auth.modalOpen && !auth.user"
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-title"
+        @click.self="auth.closeModal()"
+      >
+        <div class="modal__panel">
+          <div class="modal__head">
+            <div>
+              <p class="eyebrow">Account</p>
+              <h2 id="auth-title" class="modal__title">Save your design</h2>
+              <p class="modal__copy">Sign in to keep your work and pick it up on any device.</p>
+            </div>
+            <button class="modal__close" type="button" aria-label="Close" @click="auth.closeModal()">×</button>
+          </div>
+
+          <button class="button modal__google" type="button" :disabled="authBusy" @click="signInGoogle">
+            <svg class="modal__google-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.3-1 2.4-2.1 3.1v2.6h3.4c2-1.8 3.1-4.5 3.1-7.5Z"/>
+              <path fill="#34A853" d="M12 22c2.7 0 5-0.9 6.7-2.4l-3.4-2.6c-.9.6-2.1 1-3.3 1-2.6 0-4.8-1.8-5.6-4.2H2.9v2.7C4.6 19.8 8 22 12 22Z"/>
+              <path fill="#FBBC05" d="M6.4 13.8A6 6 0 0 1 6.1 12c0-.6.1-1.2.3-1.8V7.5H2.9A10 10 0 0 0 2 12c0 1.6.4 3.1 1.1 4.5l3.5-2.7Z"/>
+              <path fill="#EA4335" d="M12 6c1.5 0 2.8.5 3.9 1.5l2.9-2.9C16.9 2.9 14.7 2 12 2 8 2 4.6 4.2 2.9 7.5l3.5 2.7c.8-2.4 3-4.2 5.6-4.2Z"/>
+            </svg>
+            Continue with Google
+          </button>
+
+          <div class="auth__divider"><span>or email link</span></div>
+
+          <form class="auth__email" @submit.prevent="signInEmail">
+            <label class="field">
+              <span class="field__label">Email address</span>
+              <input
+                id="auth-email"
+                v-model="email"
+                class="field__input"
+                type="email"
+                autocomplete="email"
+                placeholder="you@example.com"
+                required
+              />
+            </label>
+            <button class="button button--ghost modal__submit" type="submit" :disabled="authBusy || !email.trim()">
+              {{ authBusy ? 'Sending link…' : 'Email me a sign-in link' }}
+            </button>
+          </form>
+
+          <p v-if="authMessage" class="notice notice--ok">{{ authMessage }}</p>
+          <p v-else class="modal__fine">No password. We'll email you a secure sign-in link.</p>
+          <p v-if="authError" class="notice notice--error">{{ authError }}</p>
+        </div>
+      </div>
+    </Teleport>
 
     <footer class="docket__credit">
       <span>Mug model “Plain Mug” by LightSwitch</span>
@@ -485,6 +685,248 @@ input[type='range']:disabled {
 .swatch:focus-visible {
   outline: 2px solid var(--cobalt);
   outline-offset: 3px;
+}
+
+.signed-out__copy {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.auth__google {
+  width: 100%;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(22, 28, 38, 0.28);
+  backdrop-filter: blur(10px);
+}
+
+.modal__panel {
+  width: min(100%, 440px);
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fbf9f4;
+  box-shadow: 0 24px 80px rgba(22, 28, 38, 0.18);
+}
+
+.modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.modal__title {
+  margin: 8px 0 0;
+  font-family: var(--font-display);
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.modal__copy {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  max-width: 300px;
+}
+
+.modal__close {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal__google {
+  width: 100%;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.modal__google-mark {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.modal__submit {
+  width: 100%;
+}
+
+.modal__fine {
+  margin-top: 14px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
+
+.auth__divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
+.auth__divider::before,
+.auth__divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+.auth__email,
+.saved {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.field__input {
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.saved__actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+
+.saved__save {
+  width: 100%;
+}
+
+.saved__list-wrap {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.saved__list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.saved__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saved__item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.saved__load {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.45);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.saved__load:hover {
+  border-color: var(--line-strong);
+}
+
+.saved__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved__meta {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
+.saved__delete {
+  width: 34px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.notice {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.notice--ok {
+  color: var(--signal);
+}
+
+.notice--error {
+  color: #a23a2f;
 }
 
 .visually-hidden {
